@@ -165,7 +165,7 @@ backed here.
 ## Report a gap or a wrong finding
 
 A gap (a function, a field or a behaviour the repo does not cover) or a finding you think is wrong
-goes in an issue at `https://github.com/samwhosung/benilla-re/issues`; the two forms there ask for
+goes in an issue at `https://github.com/benilla-dev/benilla-re/issues`; the two forms there ask for
 what follows. No exe is needed to file one.
 
 - **The address or the behaviour.** A client address (`0x5e6853`) or, where you have no address,

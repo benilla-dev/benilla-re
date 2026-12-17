@@ -364,8 +364,8 @@ fn the_export_has_a_readme_the_docs_and_the_columns_docs() {
     let files = &built().files;
     let readme = &files["README.md"];
     for expected in [
-        "https://github.com/samwhosung/benilla-re",
-        "https://samwhosung.github.io/benilla-re/?0x5e6853",
+        "https://github.com/benilla-dev/benilla-re",
+        "https://benilla-dev.github.io/benilla-re/?0x5e6853",
         "d/systems/net/who.html#who-query-tags",
         "systems/net/who.md",
         "`db` folder",
@@ -396,8 +396,8 @@ fn the_export_has_a_readme_the_docs_and_the_columns_docs() {
     }
     assert!(!files.contains_key("bundle/signature"));
     let json: serde_json::Value = serde_json::from_str(&files["bundle/benilla-re.json"]).unwrap();
-    assert_eq!(json["repo"], "https://github.com/samwhosung/benilla-re");
-    assert_eq!(json["site"], "https://samwhosung.github.io/benilla-re/");
+    assert_eq!(json["repo"], "https://github.com/benilla-dev/benilla-re");
+    assert_eq!(json["site"], "https://benilla-dev.github.io/benilla-re/");
 }
 
 #[test]

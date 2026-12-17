@@ -145,7 +145,7 @@ vertex colour. What the 5000 counts is not read here.
 ## Not documented yet
 
 The rest of the system has no doc yet; the rest of ui is part of
-[#3](https://github.com/samwhosung/benilla-re/issues/3), the rewrite of every system's findings.
+[#3](https://github.com/benilla-dev/benilla-re/issues/3), the rewrite of every system's findings.
 These are its files in link order, with a census of their function starts:
 
 | files | functions |

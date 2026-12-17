@@ -48,7 +48,7 @@ const SCRIPTS: [(&str, &str); 6] = [
 
 /// The repository and the site, as `benilla-re.json` and the README give them.
 pub const REPO: &str = crate::site::REPO;
-pub const SITE: &str = "https://samwhosung.github.io/benilla-re/";
+pub const SITE: &str = "https://benilla-dev.github.io/benilla-re/";
 
 /// Docs of the tree the export carries, as `(source, output)`: the specs, and the READMEs that
 /// say what the columns of the bundle's tables mean.
