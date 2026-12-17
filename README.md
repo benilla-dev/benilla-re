@@ -2,11 +2,11 @@
 
 The reverse engineering of the World of Warcraft 1.12.1 client (`WoW.exe`, build 5875), read at
 its bytes and cited by address. It is the reference behind
-[benilla](https://github.com/samwhosung/benilla), a from-scratch 1.12.1 client in Rust, and it is
+[benilla](https://github.com/benilla-dev/benilla), a from-scratch 1.12.1 client in Rust, and it is
 written for anyone else who needs to know what the client does: another client, a server, a
 client mod, a format reader.
 
-Browse it at **[samwhosung.github.io/benilla-re](https://samwhosung.github.io/benilla-re/)**: a
+Browse it at **[benilla-dev.github.io/benilla-re](https://benilla-dev.github.io/benilla-re/)**: a
 page per function, global and struct, per system, per Lua function, event, CVar and opcode, with
 search, and `?0x5e6853` to jump to whatever holds an address.
 

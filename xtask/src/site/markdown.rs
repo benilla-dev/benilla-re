@@ -8,7 +8,7 @@ use pulldown_cmark::{html, CowStr, Event, Options, Parser, Tag, TagEnd};
 use regex::Regex;
 use std::sync::LazyLock;
 
-pub const REPO: &str = "https://github.com/samwhosung/benilla-re";
+pub const REPO: &str = "https://github.com/benilla-dev/benilla-re";
 
 static ADDRESS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\b0x[0-9a-f]{6}\b").expect("a valid pattern"));
@@ -322,11 +322,11 @@ mod tests {
             assert_eq!(d("../ui"), "../../../s/ui.html");
             assert_eq!(
                 d("../../symbols/README.md#names"),
-                "https://github.com/samwhosung/benilla-re/blob/main/symbols/README.md#names"
+                "https://github.com/benilla-dev/benilla-re/blob/main/symbols/README.md#names"
             );
             assert_eq!(
                 d("../../crates/x"),
-                "https://github.com/samwhosung/benilla-re/blob/main/crates/x"
+                "https://github.com/benilla-dev/benilla-re/blob/main/crates/x"
             );
             assert_eq!(d("https://example.org/"), "https://example.org/");
         });

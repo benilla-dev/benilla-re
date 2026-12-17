@@ -5,8 +5,8 @@
 //! { "schema": 1,
 //!   "exe": { "name": "WoW.exe", "version": "1.12.1.5875", "size": N, "sha256": "..." },
 //!   "commit": "...",
-//!   "repo": "https://github.com/samwhosung/benilla-re",
-//!   "site": "https://samwhosung.github.io/benilla-re/",
+//!   "repo": "https://github.com/benilla-dev/benilla-re",
+//!   "site": "https://benilla-dev.github.io/benilla-re/",
 //!   "tables": { "symbols/functions": { "columns": [...], "rows": [[...], ...] }, ... } }
 //! ```
 //!
@@ -124,8 +124,8 @@ mod tests {
         assert_eq!(value["exe"]["size"], 4775986);
         assert_eq!(value["exe"]["sha256"], "ab".repeat(32));
         assert_eq!(value["commit"], "0123abc");
-        assert_eq!(value["repo"], "https://github.com/samwhosung/benilla-re");
-        assert_eq!(value["site"], "https://samwhosung.github.io/benilla-re/");
+        assert_eq!(value["repo"], "https://github.com/benilla-dev/benilla-re");
+        assert_eq!(value["site"], "https://benilla-dev.github.io/benilla-re/");
         assert_eq!(
             files_of(&text).unwrap(),
             [

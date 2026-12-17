@@ -65,8 +65,8 @@ mod tests {
         assert!(text.contains("4,775,986 bytes"));
         assert!(text.contains(&"ab".repeat(32)));
         assert!(text.contains("`0123abc`"));
-        assert!(text.contains("https://samwhosung.github.io/benilla-re/?0x5e6853"));
-        assert!(text.contains("https://github.com/samwhosung/benilla-re"));
+        assert!(text.contains("https://benilla-dev.github.io/benilla-re/?0x5e6853"));
+        assert!(text.contains("https://github.com/benilla-dev/benilla-re"));
         assert!(!text.contains("{{"));
     }
 

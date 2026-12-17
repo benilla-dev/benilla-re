@@ -4,8 +4,8 @@ message: "If you use this work, please cite it as below."
 type: software
 authors:
   - name: "The benilla-re contributors"
-repository-code: "https://github.com/samwhosung/benilla-re"
-url: "https://samwhosung.github.io/benilla-re/"
+repository-code: "https://github.com/benilla-dev/benilla-re"
+url: "https://benilla-dev.github.io/benilla-re/"
 license:
   - MIT
   - Apache-2.0
