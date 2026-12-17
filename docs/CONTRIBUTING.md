@@ -297,6 +297,27 @@ Every change lands by pull request, and a reviewer checks:
 Keep a pull request to one system or one mechanism. Quote a few instructions where they decide a
 point; never paste a listing.
 
+Members of the benilla-dev organization push branches to this repo (`<login>/<topic>`, no fork)
+and review each other's pull requests; a merge to main needs a maintainer's approval. A member's
+review, or their agent's, goes beyond the checklist above:
+
+- **Read it before anything runs.** All of it, oldest commit first, and first the paths that run
+  code: `Cargo.toml` and `Cargo.lock`, `xtask/`, `tools/`, a build script, `.github/`. Anything that
+  reaches past the change it claims (the network, files outside the tree, credentials, obscured
+  code, a crate it does not need) ends the review: run nothing, and tell a maintainer.
+- **Re-derive, do not trust.** Every claim and address in the diff is read again at the bytes, by
+  the reviewer, never taken from the description. A test that fails without the change proves the
+  test, not the claim.
+- **Finish what you can.** A fix, a test, a derivation or a row goes on as commits on top of the
+  author's, on their branch. Ask the author only for what only they hold, and then one specific
+  ask.
+- **One review, with a verdict:** Ready, Finished (with the commits you added), Needs the author
+  (the one ask), Already on main (the commit), or For a maintainer (out of scope, or something
+  that ran past its claim). Under it, one line each: the claim, the evidence re-derived, what you
+  added, the checks and where they ran (`check --exe` on your own exe, or not run).
+- Approve only what you would have written yourself, and never on green CI alone. Close, merge or
+  decline nothing that is not your own.
+
 ## License
 
 MIT OR Apache-2.0, at your option. By contributing you agree that your contribution is licensed
