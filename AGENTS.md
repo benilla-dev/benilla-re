@@ -12,6 +12,8 @@ Read, in this order:
    a name, a finding or a test is added.
 3. `symbols/README.md` and `systems/README.md`: the formats of a row and of a finding, the naming
    rule, and how a function's system is proved.
+4. `docs/CONTRIBUTING.md`, "Review": how a pull request is reviewed, before you review one or ask
+   for a review of yours.
 
 To look something up, grep before you read the bytes: `symbols/functions.tsv` (a row per function:
 name, system, signature, meaning, confidence, the finding behind it), `symbols/globals.tsv`,
