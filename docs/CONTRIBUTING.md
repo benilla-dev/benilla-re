@@ -313,8 +313,10 @@ review, or their agent's, goes beyond the checklist above:
   ask.
 - **One review, with a verdict:** Ready, Finished (with the commits you added), Needs the author
   (the one ask), Already on main (the commit), or For a maintainer (out of scope, or something
-  that ran past its claim). Under it, one line each: the claim, the evidence re-derived, what you
-  added, the checks and where they ran (`check --exe` on your own exe, or not run).
+  that ran past its claim). Under it, one line each: the AI model and version that did the review
+  (or none), the claim, the evidence re-derived, what you added, the checks and where they ran
+  (`check --exe` on your own exe, or not run). A review that does not name its model does not
+  count.
 - Approve only what you would have written yourself, and never on green CI alone. Close, merge or
   decline nothing that is not your own.
 
