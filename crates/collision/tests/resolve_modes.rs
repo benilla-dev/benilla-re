@@ -1103,3 +1103,89 @@ fn transport_mode_hitindex_mismatch_probe() {
         phits.len()
     );
 }
+
+/// A swimmer's stroke pitched up under the water surface: `0x634640` with flags 0x200001, an empty
+/// world list and the surface in the liquid list as `0x633e90` leaves it, normal and d negated.
+/// The exe holds the body at the rest line, surface − 0.75·h, and its level travel is the
+/// stroke's level part, cos(pitch)·stroke: the slide keeps no more of the speed.
+#[test]
+fn a_swimmer_under_the_surface_keeps_only_the_level_part_of_its_stroke() {
+    let Some(wow) = Wow::load() else {
+        return;
+    };
+    let mut emu = Emu::new(&wow);
+    emu.stub(0x5fa550, 1, 0);
+    emu.stub(0x6721b0, 1, 2);
+    emu.stub(0x6173b0, 1, 2);
+    emu.stub(0x7c5cd0, 0, 1);
+    let v = setup(&mut emu, [-1.0e6, -1.0e6, -1.0e6], [1.0e6, 1.0e6, 1.0e6]);
+    let (radius, height, surf) = (0.3064f32, 2.0313f32, 10.0f32);
+    // The surface z = surf as a downward plane: n = (0,0,-1), d = surf, two big triangles.
+    let q = [
+        [-50.0f32, -50.0, surf],
+        [50.0, -50.0, surf],
+        [50.0, 50.0, surf],
+        [-50.0, 50.0, surf],
+    ];
+    let lhits: Vec<HitRecord> = [[0, 1, 2], [0, 2, 3]]
+        .iter()
+        .map(|t| HitRecord {
+            normal: [0.0, 0.0, -1.0],
+            d: surf,
+            basis: [q[t[0]], q[t[1]], q[t[2]]],
+        })
+        .collect();
+    let rest = surf - 0.75 * height;
+    let dist = 4.722_222f32 * 0.1;
+    for deg in [0.0f32, 30.0, 60.0, 80.0, 89.0] {
+        for below in [0.0f32, 0.05, 0.3] {
+            let p = deg.to_radians();
+            let dir = [0.0f32, p.cos(), p.sin()];
+            let pos0 = [0.0, 0.0, rest - below];
+            let mut out = pos0;
+            // Three frames in a row, each from where the last ended.
+            let mut rows = Vec::new();
+            for _ in 0..3 {
+                let before = out;
+                let this = v.master;
+                wv3(&mut emu, this + 0x10, &out);
+                emu.write_u32(this + 0x40, 0x0020_0001);
+                emu.write_u32(this + 0xb0, radius.to_bits());
+                emu.write_u32(this + 0xb4, height.to_bits());
+                emu.write_u32(this + 0x38, 0);
+                emu.write_u32(this + 0x3c, 0);
+                emu.write_u32(this + 0x20, 0);
+                emu.write_u32(this + 0xa4, 0);
+                plant_world(&mut emu, &v, &[], &[[0.0f32, 0.0]]);
+                plant_liquid(&mut emu, &v, &lhits);
+                emu.call(
+                    0x634640,
+                    this as u32,
+                    0,
+                    &[
+                        0,
+                        100,
+                        dist.to_bits(),
+                        dir[0].to_bits(),
+                        dir[1].to_bits(),
+                        dir[2].to_bits(),
+                    ],
+                );
+                out = rv3(&emu, v.master + 0x10);
+                rows.push((out[1] - before[1], out[2] - before[2], out[2] - rest));
+            }
+            // From the second frame on the body sits at the rest line, travelling cos·stroke.
+            for &(dy, _, above_rest) in &rows[1..] {
+                let level = dist * p.cos();
+                assert!(
+                    (dy - level).abs() <= 1.0e-5 * dist,
+                    "pitch {deg}° from {below} under: dy {dy} against cos·stroke {level}"
+                );
+                assert!(
+                    above_rest.abs() <= 1.0e-4 || deg == 0.0,
+                    "pitch {deg}° from {below} under: {above_rest} off the rest line"
+                );
+            }
+        }
+    }
+}

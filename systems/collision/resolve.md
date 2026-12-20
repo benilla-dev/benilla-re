@@ -234,10 +234,15 @@ After a hit, with T = float(ms) and U the time used, the call takes these steps:
 `0x7c5cd0(0)` runs at every end except a failed sweep, and, before any slide, a move without a
 hit or a time end with |T − U| < 2^-20.
 
+Step 5 projects and never restores the length: a swimmer stroking up into the liquid list keeps
+the stroke's level part, cos(pitch)·speed, at the rest line, surface − 0.75·h. A surface
+swimmer travels level at full speed only because the camera levels its pitch
+([Levelling a swimmer](../uicamera/effects.md#levelling-a-swimmer)).
+
 Addresses: `0x634300`, `0x6347d8`, `0x6347ef`, `0x634807`, `0x634813`, `0x634825`, `0x63484c`, `0x634335`, `0x6348ae`, `0x6348c3`, `0x63490c`, `0x634919`, `0x634925`, `0x63493e`, `0x7c5cd0`
 Confidence: verified
 Proof: one
-Test: `collision::resolve_state_difftest`
+Test: `collision::resolve_state_difftest`, `collision::a_swimmer_under_the_surface_keeps_only_the_level_part_of_its_stroke`
 
 `0x6347d8` computes a/rem·(T − U) at 53 bits. `0x6347ef`, `fcomp 1.0; test ah,0x41; jne`,
 treats t + 2^-20 ≤ 1 and NaN as a stall; `0x634807` stores c = 1, `0x634813` increments and
