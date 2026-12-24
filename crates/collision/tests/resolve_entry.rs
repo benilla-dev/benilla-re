@@ -19,7 +19,7 @@ use benilla_re_collision::resolve_multipass::SweepRes;
 use benilla_re_collision::resolve_state::MaskSelectInput;
 use benilla_re_collision::resolve_substep::SweepOut;
 use benilla_re_collision::resolve_toolkit::{Aabb, Plane};
-use benilla_re_difftest::{Emu, StubCall, Wow};
+use benilla_re_difftest::{Emu, RegisterX86, StubCall, Wow};
 
 const QUERY_WORLD: u64 = 0x6721b0;
 const GET_SCALE_RATIO: u64 = 0x617430;
@@ -134,7 +134,7 @@ struct Case {
     budget: i32,
     disp: [f32; 3],
     coll_height: f32,
-    fall_dist: f32,
+    fall_dist: f64,
     obj_pred: bool,
     swim_terminal: f32,
     hits: Vec<HitRecord>,
@@ -189,7 +189,16 @@ fn setup(al: u32) -> (Emu<'static>, Vas) {
     emu.stub(TRANSPORT_TO_WORLD, 0, 2);
 
     emu.stub(START_FALLING2, 0, 1);
-    emu.stub(UPDATE_ANCHORS, 0, 1);
+    // Within a fall it zeroes `+0x58`, as its body does (`0x7c5cfe`): called from `0x635ae8`, and
+    // from a `StopFalling`'s `0x7c62a5`. The reimplementation carries no other call's store.
+    emu.stub_fn(UPDATE_ANCHORS, 1, |io| {
+        let ret = io.read_u32(io.reg(RegisterX86::ESP));
+        if ret == 0x635aed || ret == 0x7c62aa {
+            let this = io.reg(RegisterX86::ECX);
+            io.write_u32(this + 0x58, 0);
+        }
+        0
+    });
     emu.stub(SET_TRANSPORT_FROM_SUPPORT, 0, 2);
 
     let hcell = emu.alloc(8);
@@ -200,7 +209,7 @@ fn setup(al: u32) -> (Emu<'static>, Vas) {
     p.push(0xc3);
     emu.write(GET_SCALE_RATIO, &p);
 
-    let mut p = vec![0xd9u8, 0x05];
+    let mut p = vec![0xddu8, 0x05];
     p.extend_from_slice(&(fcell as u32).to_le_bytes());
     p.extend_from_slice(&[0xc2, 0x04, 0x00]);
     emu.write(GET_FALL_DROP, &p);
@@ -382,7 +391,7 @@ fn run_oracle(emu: &mut Emu, v: &Vas, fx: &Case) -> (Outs, Vec<StubCall>) {
     emu.write_u32(v.this + 0xc, 0);
 
     emu.write_u32(v.hcell, fx.coll_height.to_bits());
-    emu.write_u32(v.fcell, fx.fall_dist.to_bits());
+    emu.write(v.fcell, &fx.fall_dist.to_le_bytes());
 
     emu.write_u32(0x87d898, fx.swim_terminal.to_bits());
 
@@ -498,6 +507,7 @@ fn run_rust(fx: &Case, trace_hit: bool, ftab: &[u8; 0x20]) -> (Outs, EntrySeam) 
             dir,
             len,
             &mask,
+            None,
             &hits,
             &mut world,
             ftab,
@@ -621,15 +631,23 @@ fn run_rust(fx: &Case, trace_hit: bool, ftab: &[u8; 0x20]) -> (Outs, EntrySeam) 
 fn diff_seam(calls: &[StubCall], seam: &EntrySeam, ctx: &str, transport: bool) {
     let of = |a: u64| calls.iter().filter(|c| c.addr == a).count();
 
+    // A fall's own calls come before a free advance, which ends the loop.
+    let skips: Vec<i32> = seam
+        .falls
+        .iter()
+        .filter_map(|s| s.skipped_ms)
+        .chain(seam.free_advance.iter().copied())
+        .collect();
+    let stops = seam.falls.iter().filter(|s| s.stop_falling).count();
+    let closes = seam.falls.iter().filter(|s| s.update_anchors).count();
+    let fall_guid = seam.falls.iter().find_map(|s| s.support_guid);
+
     let fa: Vec<i32> = calls
         .iter()
         .filter(|c| c.addr == SKIP_TIME)
         .map(|c| c.args[0] as i32)
         .collect();
-    assert_eq!(
-        fa, seam.free_advance,
-        "{ctx}: free-advance(0x615ae0) sequence"
-    );
+    assert_eq!(fa, skips, "{ctx}: skip-time(0x615ae0) sequence");
 
     let bc: Vec<[u32; 5]> = calls
         .iter()
@@ -644,7 +662,7 @@ fn diff_seam(calls: &[StubCall], seam: &EntrySeam, ctx: &str, transport: bool) {
     // A `StopFalling` (`0x7c6290`), which runs in the exe, calls `0x7c5c20` once.
     assert_eq!(
         of(UPDATE_CURRENT_SPEED) as u32,
-        seam.set_active_speed + u32::from(seam.stop_falling),
+        seam.set_active_speed + stops as u32,
         "{ctx}: set-active-speed(0x7c5c20) count"
     );
 
@@ -668,19 +686,16 @@ fn diff_seam(calls: &[StubCall], seam: &EntrySeam, ctx: &str, transport: bool) {
         "{ctx}: StartFalling(0x7c61f0)"
     );
     assert_eq!(
-        of(UPDATE_ANCHORS) > 0,
+        of(UPDATE_ANCHORS) > stops + closes,
         seam.walk.begin_move,
         "{ctx}: BeginMove(0x7c5cd0)"
     );
     let osf = calls.iter().find(|c| c.addr == SET_TRANSPORT_FROM_SUPPORT);
-    let rsf = seam.walk.set_facing;
+    let walk_guid = seam.walk.set_facing.map(|s| s.map(f32::to_bits));
+    let rsf = walk_guid.or(fall_guid);
     match (osf, rsf) {
         (Some(c), Some(s)) => {
-            assert_eq!(
-                [c.args[0], c.args[1]],
-                [s[0].to_bits(), s[1].to_bits()],
-                "{ctx}: SetFacing(0x6173b0) args"
-            );
+            assert_eq!([c.args[0], c.args[1]], s, "{ctx}: SetFacing(0x6173b0) args");
         }
         (None, None) => {}
         _ => panic!("{ctx}: SetFacing fired mismatch (oracle={osf:?} rust={rsf:?})"),

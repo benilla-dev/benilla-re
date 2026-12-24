@@ -26,6 +26,7 @@ const SUPPORT_UP: f32 = f32::from_bits(0x3f80_0000);
 
 /// `CMovement::ResolveFall` (`0x635b00`, `systems/collision/walking.md#fall-step`): moves a falling
 /// mover along its fall curve for ms, freely or through 0x635600, and returns the ms consumed.
+/// `fall_dist` is the drop `CMovement::GetFallDrop` (`0x7c6140`) leaves on the x87 stack, unrounded.
 pub fn fall_mode_resolve<F>(
     st: &mut IntegState,
     support_pt: &mut [f32; 3],
@@ -37,7 +38,7 @@ pub fn fall_mode_resolve<F>(
     dt_ms: i32,
     substep_dist: f32,
     dir: &[f32; 3],
-    fall_dist: f32,
+    fall_dist: f64,
     obj_pred: bool,
     seam: &mut IntegSeam,
     sweep_fn: F,
@@ -55,9 +56,9 @@ where
 
     let dx = (f(substep_dist) * f(dir[0])) as f32;
     let dy = (f(substep_dist) * f(dir[1])) as f32;
-    let neg_fd = -f(fall_dist);
+    // `0x635b51` stores −D rounded and `0x635b54` multiplies the unrounded −D by that copy.
+    let neg_fd = -fall_dist;
     let neg_fd_f32 = neg_fd as f32;
-
     let fd_sq = neg_fd * f(neg_fd_f32);
     let mag = ((fd_sq + f(dy) * f(dy)) + f(dx) * f(dx)).sqrt();
 

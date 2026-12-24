@@ -49,7 +49,8 @@ impl EntryState {
 pub struct Boundary<'a> {
     pub trace_hit: bool,
     pub coll_height: f32,
-    pub fall_dist: f32,
+    /// The drop `CMovement::GetFallDrop` (`0x7c6140`) returns, unrounded.
+    pub fall_dist: f64,
     pub obj_pred: bool,
     pub swim_terminal: f32,
     pub transport: Option<&'a Transport>,
@@ -69,10 +70,8 @@ pub struct EntrySeam {
     pub set_active_speed: u32,
     pub support_update: bool,
     pub commit: bool,
-    /// A fall substep's `CMovement::StopFalling` (`0x7c6290`) ended the fall (`IntegSeam`). The exe
-    /// runs its `UpdateAnchors(0)` and `UpdateCurrentSpeed(0)` inside `0x635600`, before
-    /// `0x61a800`, `0x6173b0` and `0x61ab20`.
-    pub stop_falling: bool,
+    /// The calls each fall substep leaves to the caller, one entry per substep.
+    pub falls: Vec<IntegSeam>,
 }
 
 /// `CMovement::ResolveDisplacement` (`0x634040`, `systems/collision/resolve.md#substep-loop`):
@@ -205,7 +204,7 @@ where
                 &mut integseam,
                 &mut fall_sweep,
             );
-            seam.stop_falling |= integseam.stop_falling;
+            seam.falls.push(integseam);
             advanced
         } else {
             resolve_walk_mode(

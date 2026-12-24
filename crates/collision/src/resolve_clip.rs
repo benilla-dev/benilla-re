@@ -767,10 +767,10 @@ fn quad_edge_planes(verts: &[[f32; 3]; 9], idx: &[u8], extrude: &[f32; 3]) -> ([
 
 /// `CMovement::SweepVolume` (`0x632ba0`, `systems/collision/sweep.md#earliest-contact-sweep`):
 /// returns the travel of the volume along a direction to its first contact, and the leading faces
-/// that touch.
+/// that touch. It starts at `pos_override`, or at the mover's own position when that is `None`.
 #[allow(clippy::too_many_arguments)]
 pub fn earliest_contact(
-    pos: &[f32; 3],
+    this_pos: &[f32; 3],
     radius: f32,
     height: f32,
     flags: u32,
@@ -778,6 +778,7 @@ pub fn earliest_contact(
     dir: &[f32; 3],
     dist: f32,
     mask_inp: &crate::resolve_state::MaskSelectInput,
+    pos_override: Option<&[f32; 3]>,
     hits: &[HitRecord],
     world: &mut TraceWorld,
     face_table: &[u8; 0x20],
@@ -796,9 +797,30 @@ pub fn earliest_contact(
         *out_t = 0.0;
         return true;
     }
+    let mut pos = *pos_override.unwrap_or(this_pos);
     let mut h = height;
     if flags & 0x0020_0000 != 0 && liquid_list {
         h = (f(h) * f(THREE_Q)) as f32;
+    } else if flags & 0x2000 != 0 && flags & 0x4000_0000 != 0 {
+        // A falling hoverer sweeps the volume stretched down by its drop (`0x632c86`). A failed
+        // drop leaves the distance and the index unwritten (`0x632c9c`).
+        let mut drop = 1.0f32;
+        if !step_up_probe(
+            this_pos,
+            radius,
+            height,
+            flags,
+            mask_inp,
+            pos_override,
+            hits,
+            world,
+            face_table,
+            &mut drop,
+        ) {
+            return false;
+        }
+        h = (f(drop) + f(h)) as f32;
+        pos[2] = (f(pos[2]) - f(drop)) as f32;
     }
 
     // Only the prism takes the 1/36 floor (`0x632cba`); the bevels, the start of `best` and each
@@ -809,10 +831,16 @@ pub fn earliest_contact(
         dist
     };
     let disp: [f32; 3] = core::array::from_fn(|k| (f(d) * f(dir[k])) as f32);
-    let planes = crate::resolve_toolkit::capsule_kdop_planes(pos, h, radius);
-    let verts = swept_prism_verts(pos, h, radius);
+    let planes = crate::resolve_toolkit::capsule_kdop_planes(&pos, h, radius);
+    let verts = swept_prism_verts(&pos, h, radius);
 
-    if !static_overlap(pos, radius, h, flags, &disp, None, mask_inp, world) {
+    // The gather runs only without a passed start (`0x632d0c`), and reads the mover's own position
+    // and full height, never the ones above (`0x631e7c`, `0x632014`).
+    if pos_override.is_none()
+        && !static_overlap(
+            this_pos, radius, height, flags, &disp, None, mask_inp, world,
+        )
+    {
         *out_t = 0.0;
         return false;
     }

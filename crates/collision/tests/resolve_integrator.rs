@@ -4,7 +4,8 @@
 //! `IsUnitPlayerDriven` (`0x5fa550`), `CMovement::SkipTime` (`0x615ae0`),
 //! `CMovement::SetTransportFromSupport` (`0x6173b0`), `CMovement::ReportOpcode2ca` (`0x61a800`),
 //! `CMovement::ApplyLatchedDirections` (`0x61ab20`) and `CMovement::UpdateCurrentSpeed`
-//! (`0x7c5c20`), for `0x635600` also `CMovement::UpdateAnchors` (`0x7c5cd0`), and for `0x635f80`
+//! (`0x7c5c20`), for `0x635600` also `CMovement::UpdateAnchors` (`0x7c5cd0`), down to its store
+//! of 0 to `+0x58`, and for `0x635f80`
 //! also `SplatVector3` (`0x4078e0`). `CMovement::RestartFallAtRest` (`0x633220`),
 //! `CMovement::StopFalling` (`0x7c6290`), and for `0x635f80` `CMovement::StartFalling2`
 //! (`0x7c61f0`), `CMovement::GetFallDrop` (`0x7c6140`) and `0x7c5cd0` run in the exe; a call of
@@ -21,7 +22,7 @@ use benilla_re_collision::resolve_integrator::{
 };
 use benilla_re_collision::resolve_substep::SweepOut;
 use benilla_re_collision::resolve_toolkit::Plane;
-use benilla_re_difftest::{Emu, Wow};
+use benilla_re_difftest::{Emu, RegisterX86, StubCall, Wow};
 use std::collections::BTreeMap;
 
 fn next(s: &mut u32) -> u32 {
@@ -77,6 +78,8 @@ struct Vas {
     t: u64,
     dirvec: u64,
     saved: u64,
+    /// What the stubbed `0x61ab20` returns.
+    latched: u64,
 }
 
 /// Maps the mover and the lists and installs the stubs, with the cached box.
@@ -96,6 +99,7 @@ fn setup(emu: &mut Emu, cache_min: [f32; 3], cache_max: [f32; 3]) -> Vas {
     let t = emu.alloc(8);
     let dirvec = emu.alloc(0x10);
     let saved = emu.alloc(0x10);
+    let latched = emu.alloc(8);
 
     for this in [master, sweep] {
         emu.write_u32(this + 0x15c, unit as u32);
@@ -125,6 +129,7 @@ fn setup(emu: &mut Emu, cache_min: [f32; 3], cache_max: [f32; 3]) -> Vas {
         t,
         dirvec,
         saved,
+        latched,
     }
 }
 
@@ -310,11 +315,55 @@ fn diff_state(a: &IntegState, b: &IntegState, ctx: &str) {
     );
 }
 
+/// Stubs `CMovement::UpdateAnchors` (`0x7c5cd0`) to its store of 0 to `+0x58` (`0x7c5cfe`).
+fn stub_anchors(emu: &mut Emu) {
+    emu.stub_fn(0x7c5cd0, 1, |io| {
+        let this = io.reg(RegisterX86::ECX);
+        io.write_u32(this + 0x58, 0);
+        0
+    });
+}
+
+/// Compares the calls `0x635600` made with the ones the reimplementation records.
+fn diff_calls(calls: &[StubCall], seam: &IntegSeam, ctx: &str) {
+    let args = |addr: u64, n: usize| -> Vec<Vec<u32>> {
+        let of = calls.iter().filter(|c| c.addr == addr);
+        of.map(|c| c.args[..n].to_vec()).collect()
+    };
+    let one = |v: Option<i32>| -> Vec<Vec<u32>> { v.iter().map(|&x| vec![x as u32]).collect() };
+    assert_eq!(
+        args(0x615ae0, 1),
+        one(seam.skipped_ms),
+        "{ctx}: SkipTime(0x615ae0)"
+    );
+    assert_eq!(
+        args(0x61a800, 1),
+        one(seam.head_strike_time),
+        "{ctx}: ReportOpcode2ca(0x61a800)"
+    );
+    let guid: Vec<Vec<u32>> = seam.support_guid.iter().map(|g| g.to_vec()).collect();
+    assert_eq!(
+        args(0x6173b0, 2),
+        guid,
+        "{ctx}: SetTransportFromSupport(0x6173b0)"
+    );
+    assert_eq!(
+        args(0x7c5c20, 0).len(),
+        usize::from(seam.stop_falling),
+        "{ctx}: StopFalling(0x7c6290)"
+    );
+    assert_eq!(
+        args(0x7c5cd0, 0).len(),
+        usize::from(seam.stop_falling) + usize::from(seam.update_anchors),
+        "{ctx}: UpdateAnchors(0x7c5cd0)"
+    );
+}
+
 /// What one `0x635600` case reached.
 struct Reached {
     eax: u32,
     restart: bool,
-    stop: bool,
+    seam: IntegSeam,
 }
 
 /// Runs `0x635600` and the reimplementation on one case and compares them, recorded calls included.
@@ -337,6 +386,7 @@ fn run_integrator(
     plant_this(emu, v.master, init, height);
     plant_this(emu, v.sweep, init, height);
     plant_world(emu, v, hits, rows);
+    emu.write_u32(v.latched, not_falling);
     emu.clear_calls();
     let oeax = emu.call(
         0x635600,
@@ -352,7 +402,7 @@ fn run_integrator(
         ],
     );
     let o_out = read_outs(emu, v.master);
-    let o_stop = emu.calls().iter().any(|c| c.addr == 0x7c5c20);
+    let calls = emu.calls().to_vec();
 
     let mut st = *init;
     let mut seam = IntegSeam {
@@ -372,11 +422,16 @@ fn run_integrator(
 
     assert_eq!(oeax, reax, "{ctx}: eax (binary={oeax} ours={reax})");
     diff_state(&o_out, &st, ctx);
-    assert_eq!(o_stop, seam.stop_falling, "{ctx}: StopFalling(0x7c6290)");
+    diff_calls(&calls, &seam, ctx);
+    // Every triangle has a GUID of its own, so the one the exe reports names the one landed on.
+    if let Some(guid) = seam.support_guid {
+        let landed = seam.landed_on.expect("a GUID without a landing") as usize;
+        assert_eq!(guid, rows[landed].map(f32::to_bits), "{ctx}: landed on");
+    }
     Reached {
         eax: reax,
         restart: init.fa0 != 0.0 && o_out.fa0.to_bits() == 0,
-        stop: o_stop,
+        seam,
     }
 }
 
@@ -481,16 +536,17 @@ fn fall_integrator_difftest() {
     emu.stub(0x615ae0, 0, 1);
     emu.stub(0x61a800, 0, 1);
     emu.stub(0x6173b0, 0, 2);
-    emu.stub(0x61ab20, 1, 0);
-    emu.stub(0x7c5cd0, 0, 1);
+    stub_anchors(&mut emu);
     emu.stub(0x7c5c20, 0, 1);
     let vmax_land = emu.read_f32(0x87d894);
     let vmax_swim = emu.read_f32(0x87d898);
     let v = setup(&mut emu, [-1.0e6, -1.0e6, -1.0e6], [1.0e6, 1.0e6, 1.0e6]);
+    let latched = v.latched;
+    emu.stub_fn(0x61ab20, 0, move |io| io.read_u32(latched));
 
     let base = IntegState {
         flags: 0x2000,
-        f58: 0,
+        f58: 321,
         f68: 0.1,
         f6c: -0.2,
         f78: 0,
@@ -506,6 +562,10 @@ fn fall_integrator_difftest() {
     let mut floor_eax_lt = 0u32;
     let mut restarts = 0u32;
     let mut stops = 0u32;
+    let mut heads = 0u32;
+    let mut guids = 0u32;
+    // The closing `UpdateAnchors(0)`, alone and after a `StopFalling`.
+    let mut closes = [0u32; 2];
 
     for case in 0..400u32 {
         let mut height = 1.0f32;
@@ -538,17 +598,21 @@ fn fall_integrator_difftest() {
             &v,
             &init,
             height,
-            0,
+            1000 + 7 * case as i32,
             dt_ms,
             delta,
             flag,
-            1,
+            // Changes every four cases, so each regime runs with both.
+            case / 4 % 2,
             &hits,
             &rows,
             &format!("R{regime} case {case}"),
         );
         restarts += u32::from(r.restart);
-        stops += u32::from(r.stop);
+        stops += u32::from(r.seam.stop_falling);
+        heads += u32::from(r.seam.head_strike_time.is_some());
+        guids += u32::from(r.seam.support_guid.is_some());
+        closes[usize::from(r.seam.stop_falling)] += u32::from(r.seam.update_anchors);
         if label == "floor" && r.eax < dt_ms as u32 {
             floor_eax_lt += 1;
         }
@@ -616,9 +680,14 @@ fn fall_integrator_difftest() {
     }
     eprintln!("  floor cases with eax<dt (partial-consume, the recursion driver): {floor_eax_lt}");
     eprintln!("  RestartFallAtRest {restarts}, StopFalling {stops}");
+    eprintln!("  head strikes reported {heads}, GUIDs {guids}, closing UpdateAnchors {closes:?}");
     assert!(
         restarts > 0 && stops > 0,
         "the head-strike restart or the fall's stop was not reached"
+    );
+    assert!(
+        heads > 0 && guids > 0 && closes.iter().all(|&n| n > 0),
+        "a recorded call was not reached"
     );
     assert!(
         floor_eax_lt > 0,
@@ -638,12 +707,13 @@ fn fall_integrator_freefly_damage_difftest() {
     emu.stub(0x615ae0, 0, 1);
     emu.stub(0x61a800, 0, 1);
     emu.stub(0x6173b0, 0, 2);
-    emu.stub(0x61ab20, 1, 0);
-    emu.stub(0x7c5cd0, 0, 1);
+    stub_anchors(&mut emu);
     emu.stub(0x7c5c20, 0, 1);
     let vmax_land = emu.read_f32(0x87d894);
     let vmax_swim = emu.read_f32(0x87d898);
     let v = setup(&mut emu, [-0.05, -0.05, -0.05], [0.05, 0.05, 0.05]);
+    let latched = v.latched;
+    emu.stub_fn(0x61ab20, 0, move |io| io.read_u32(latched));
 
     let base = IntegState {
         flags: 0x2000,
@@ -656,6 +726,7 @@ fn fall_integrator_freefly_damage_difftest() {
     };
     let mut s = 0x5eef_2026u32;
     let mut checked = 0u32;
+    let mut skipped = 0u32;
     for case in 0..40u32 {
         let mut st = base;
         st.pos = [fz(&mut s) * 5.0, fz(&mut s) * 5.0, fz(&mut s) * 5.0];
@@ -681,7 +752,7 @@ fn fall_integrator_freefly_damage_difftest() {
         // `dt_ms` is an integer, so the `__ftol` on `dt_ms · 0.001 · 1000` is always in range:
         // NaN and out-of-range inputs reach only the drop-time conversion (`resolve_fall_land`).
         let dt_ms = 5 + (next(&mut s) % 200) as i32;
-        run_integrator(
+        let r = run_integrator(
             &mut emu,
             &v,
             &st,
@@ -695,8 +766,10 @@ fn fall_integrator_freefly_damage_difftest() {
             &rows,
             &format!("freefly case {case}"),
         );
+        skipped += u32::from(r.seam.skipped_ms.is_some());
         checked += 1;
     }
+    assert!(skipped > 0, "no failed sweep skipped time");
     eprintln!("fall_integrator_freefly: {checked} damage-leg cases bit-exact vs WoW.exe");
 }
 
