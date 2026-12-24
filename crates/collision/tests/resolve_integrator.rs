@@ -673,6 +673,29 @@ fn fall_integrator_difftest() {
         checked += 1;
     }
 
+    // A NaN start height makes every step's time NaN, and the loop goes on past the first.
+    for case in 0..40u32 {
+        let mut height = 1.0f32;
+        let (mut init, delta, hits, rows) = wall_case(&mut s, &base, &mut height);
+        init.f7c = f32::NAN;
+        run_integrator(
+            &mut emu,
+            &v,
+            &init,
+            height,
+            0,
+            20 + 3 * case as i32,
+            delta,
+            1,
+            1,
+            &hits,
+            &rows,
+            &format!("P4 nan time {case}"),
+        );
+        *tally.entry("nan_time").or_insert(0) += 1;
+        checked += 1;
+    }
+
     eprintln!("fall_integrator: {checked} cases bit-exact vs WoW.exe");
     eprintln!("  branch/scenario tally:");
     for (k, n) in &tally {

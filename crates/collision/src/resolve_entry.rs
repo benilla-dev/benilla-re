@@ -72,6 +72,9 @@ pub struct EntrySeam {
     pub commit: bool,
     /// The calls each fall substep leaves to the caller, one entry per substep.
     pub falls: Vec<IntegSeam>,
+    /// The free-move substeps that ended through `CMovement::UpdateAnchors(0)` (`0x634942`).
+    /// `+0x58` is 0 in place for these, for `walk.begin_move` and for `walk.start_falling`.
+    pub free_move_anchors: u32,
 }
 
 /// `CMovement::ResolveDisplacement` (`0x634040`, `systems/collision/resolve.md#substep-loop`):
@@ -171,7 +174,8 @@ where
 
         let advanced: u32 = if transport_dispatch {
             let mut t_dir = unit;
-            transport_mode_resolve(
+            let mut anchors = false;
+            let advanced = transport_mode_resolve(
                 &mut st.integ.pos,
                 flags,
                 st.transport_obj_flags,
@@ -183,8 +187,14 @@ where
                 remaining,
                 substep_dist,
                 &mut t_dir,
+                &mut anchors,
                 &mut transport_sweep,
-            )
+            );
+            if anchors {
+                st.integ.f58 = 0;
+                seam.free_move_anchors += 1;
+            }
+            advanced
         } else if falling {
             let f_dir = [unit[0], unit[1], 0.0];
             let mut integseam = IntegSeam::default();
@@ -207,7 +217,8 @@ where
             seam.falls.push(integseam);
             advanced
         } else {
-            resolve_walk_mode(
+            let mut walk = WalkSeam::default();
+            let advanced = resolve_walk_mode(
                 &mut st.integ.pos,
                 st.integ.radius,
                 st.height,
@@ -222,10 +233,18 @@ where
                 main_recs,
                 b.hit_count,
                 b.slide_vel_rows,
-                &mut seam.walk,
+                &mut walk,
                 &mut walk_sweep,
                 &mut walk_fall_land,
-            )
+            );
+            // `UpdateAnchors(0)`, from `0x636f57` and first thing in `StartFalling2` (`0x7c61f8`).
+            if walk.begin_move || walk.start_falling {
+                st.integ.f58 = 0;
+            }
+            seam.walk.begin_move |= walk.begin_move;
+            seam.walk.start_falling |= walk.start_falling;
+            seam.walk.set_facing = walk.set_facing.or(seam.walk.set_facing);
+            advanced
         };
 
         consumed = consumed.wrapping_add(advanced as i32);

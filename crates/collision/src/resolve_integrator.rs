@@ -252,7 +252,8 @@ where
             break;
         }
 
-        if !(f(consumed) + f(EPS) < f(dt_s)) {
+        // A NaN time goes on (`0x6357af`).
+        if f(consumed) + f(EPS) >= f(dt_s) {
             fin_source = FinSource::Dts;
             break;
         }

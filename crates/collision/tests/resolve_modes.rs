@@ -27,6 +27,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 static TSWEEPS: AtomicU32 = AtomicU32::new(0);
 /// The number of liquid sweeps run, for the tally.
 static LIQUID_SWEEPS: AtomicU32 = AtomicU32::new(0);
+/// The number of free moves that ended through `0x7c5cd0`, for the tally.
+static ANCHORS: AtomicU32 = AtomicU32::new(0);
 
 fn next(s: &mut u32) -> u32 {
     *s = s.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -801,6 +803,7 @@ fn run_transport(
     plant_world(emu, v, phits, &rows);
     plant_liquid(emu, v, lhits);
 
+    emu.clear_calls();
     let oeax = emu.call(
         0x634640,
         v.master as u32,
@@ -815,6 +818,7 @@ fn run_transport(
         ],
     );
     let o_pos = rv3(emu, v.master + 0x10);
+    let o_anchors = emu.calls().iter().filter(|c| c.addr == 0x7c5cd0).count();
 
     let esp = emu.get_reg(RegisterX86::ESP);
     let o_dir: [f32; 3] = [
@@ -825,6 +829,7 @@ fn run_transport(
 
     let mut pos = pos0;
     let mut dir = dir0;
+    let mut anchors = false;
     let guid_zero = guid == 0;
     let reax = transport_mode_resolve(
         &mut pos,
@@ -838,12 +843,19 @@ fn run_transport(
         budget,
         dist,
         &mut dir,
+        &mut anchors,
         |p, d, len, liquid| {
             transport_sweep(emu, v, p, d, len, liquid, pcount, lcount, phits, lhits)
         },
     );
 
     assert_eq!(oeax, reax, "{ctx}: eax (bin={oeax} ours={reax})");
+    assert_eq!(
+        o_anchors,
+        usize::from(anchors),
+        "{ctx}: UpdateAnchors(0x7c5cd0)"
+    );
+    ANCHORS.fetch_add(u32::from(anchors), Ordering::Relaxed);
     for k in 0..3 {
         assert_eq!(
             o_pos[k].to_bits(),
@@ -1094,6 +1106,10 @@ fn transport_mode_difftest() {
             "  NOTE: no first-sweep sentinel synthesized — liquid-sweep invocation uncovered"
         );
     }
+    assert!(
+        ANCHORS.load(Ordering::Relaxed) > 0,
+        "no free move ended through 0x7c5cd0"
+    );
     assert!(
         tsweeps > checked,
         "no case ran more than its first sweep — the reflect/liquid loop never fired"

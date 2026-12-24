@@ -188,17 +188,15 @@ fn setup(al: u32) -> (Emu<'static>, Vas) {
     emu.stub(REFRESH_GROUND_NORMAL, 0, 0);
     emu.stub(TRANSPORT_TO_WORLD, 0, 2);
 
-    emu.stub(START_FALLING2, 0, 1);
-    // Within a fall it zeroes `+0x58`, as its body does (`0x7c5cfe`): called from `0x635ae8`, and
-    // from a `StopFalling`'s `0x7c62a5`. The reimplementation carries no other call's store.
-    emu.stub_fn(UPDATE_ANCHORS, 1, |io| {
-        let ret = io.read_u32(io.reg(RegisterX86::ESP));
-        if ret == 0x635aed || ret == 0x7c62aa {
+    // Each down to its store of 0 to `+0x58` (`0x7c5cfe`), which `StartFalling2` makes through its
+    // own `UpdateAnchors(0)`.
+    for addr in [START_FALLING2, UPDATE_ANCHORS] {
+        emu.stub_fn(addr, 1, |io| {
             let this = io.reg(RegisterX86::ECX);
             io.write_u32(this + 0x58, 0);
-        }
-        0
-    });
+            0
+        });
+    }
     emu.stub(SET_TRANSPORT_FROM_SUPPORT, 0, 2);
 
     let hcell = emu.alloc(8);
@@ -678,6 +676,11 @@ fn diff_seam(calls: &[StubCall], seam: &EntrySeam, ctx: &str, transport: bool) {
     );
 
     if transport {
+        assert_eq!(
+            of(UPDATE_ANCHORS) as u32,
+            seam.free_move_anchors,
+            "{ctx}: UpdateAnchors(0x7c5cd0) count"
+        );
         return;
     }
     assert_eq!(
@@ -931,7 +934,8 @@ fn resolve_entry_difftest() {
             radius: 0.5,
             height: 2.0,
             floor: 0.0,
-            f58: 0,
+            // Nonzero, so a store of 0 shows, and the refill after it.
+            f58: 40,
             f78: 0,
             f7c: 0.0,
             f84: 4.5,
