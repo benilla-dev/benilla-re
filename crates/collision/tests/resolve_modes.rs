@@ -350,8 +350,9 @@ fn stub_anchors(emu: &mut Emu) {
     });
 }
 
-/// Compares the calls `0x635600` made with the ones the reimplementation records.
-fn diff_calls(calls: &[StubCall], seam: &IntegSeam, ctx: &str) {
+/// Compares the calls `0x635b00` made with the ones the reimplementation records. `detach` is the
+/// one `0x6173b0(0, 0)` that `0x633200` makes for a mover on a transport (`0x63320e`).
+fn diff_calls(calls: &[StubCall], detach: bool, seam: &IntegSeam, ctx: &str) {
     let args = |addr: u64, n: usize| -> Vec<Vec<u32>> {
         let of = calls.iter().filter(|c| c.addr == addr);
         of.map(|c| c.args[..n].to_vec()).collect()
@@ -367,7 +368,12 @@ fn diff_calls(calls: &[StubCall], seam: &IntegSeam, ctx: &str) {
         one(seam.head_strike_time),
         "{ctx}: ReportOpcode2ca(0x61a800)"
     );
-    let guid: Vec<Vec<u32>> = seam.support_guid.iter().map(|g| g.to_vec()).collect();
+    let detached = detach.then_some([0, 0]);
+    let guid: Vec<Vec<u32>> = detached
+        .iter()
+        .chain(&seam.support_guid)
+        .map(|g| g.to_vec())
+        .collect();
     assert_eq!(
         args(0x6173b0, 2),
         guid,
@@ -449,7 +455,7 @@ fn run_fall(
 
     assert_eq!(oeax, reax, "{ctx}: eax (bin={oeax} ours={reax})");
     diff_state(&o_out, &st, ctx);
-    diff_calls(&calls, &seam, ctx);
+    diff_calls(&calls, guid != 0 && feas_this_c != 0, &seam, ctx);
     for k in 0..3 {
         assert_eq!(
             o_support[k].to_bits(),

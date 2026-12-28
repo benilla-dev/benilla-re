@@ -393,13 +393,19 @@ fn slide_normal_difftest() {
     let p_va = emu.alloc(0x20);
     let mut s = 0x511d_e001u32;
     let mut checked = 0u32;
-    for case in 0..300u32 {
+    for case in 0..3000u32 {
         let idx = (next(&mut s) % 4) as u64;
         let basis = [
             [fz(&mut s), fz(&mut s), fz(&mut s)],
             [fz(&mut s), fz(&mut s), fz(&mut s)],
             [fz(&mut s), fz(&mut s), fz(&mut s)],
         ];
+        // From case 300, vertices off the draws' 2^-20 grid, so an edge rounds when stored.
+        let basis = if case < 300 {
+            basis
+        } else {
+            basis.map(|v| v.map(|c| c + fz(&mut s) * 1.0e-3))
+        };
         let mut hn = {
             let v = [fz(&mut s), fz(&mut s), fz(&mut s) + 0.5];
             let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
@@ -423,6 +429,35 @@ fn slide_normal_difftest() {
             let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
             [v[0] / l, v[1] / l, v[2] / l]
         };
+        // Every other one of those, a crease in the mirror plane of two edges: their distances tie
+        // but for rounding, which then picks the edge.
+        let (basis, point, n) = if case < 300 || case % 2 == 0 {
+            (basis, point, n)
+        } else {
+            let half: [f32; 3] = core::array::from_fn(|k| (basis[1][k] - basis[2][k]) * 0.5);
+            let mid: [f32; 3] = core::array::from_fn(|k| (basis[1][k] + basis[2][k]) * 0.5);
+            let l2 = half[0] * half[0] + half[1] * half[1] + half[2] * half[2];
+            // Drops the part along the base, which leaves a vector in the mirror plane.
+            let flat = |v: [f32; 3]| -> [f32; 3] {
+                let t = (v[0] * half[0] + v[1] * half[1] + v[2] * half[2]) / l2;
+                core::array::from_fn(|k| v[k] - half[k] * t)
+            };
+            let from_mid = |v: [f32; 3]| -> [f32; 3] {
+                let d = flat(core::array::from_fn(|k| v[k] - mid[k]));
+                core::array::from_fn(|k| mid[k] + d[k])
+            };
+            let v = flat(n);
+            let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            let apex = from_mid(basis[0]);
+            (
+                [apex, basis[1], basis[2]],
+                from_mid(point),
+                v.map(|c| c / l),
+            )
+        };
+        for (r, v) in basis.iter().enumerate() {
+            wv3(&mut emu, hits + idx * 0x34 + 0x10 + (r as u64) * 0xc, v);
+        }
         wv3(&mut emu, p_va, &point);
         wv3(&mut emu, p_va + 0xc, &n);
         emu.call(
@@ -1692,7 +1727,10 @@ fn earliest_contact_difftest() {
             out_t.to_bits()
         );
         let bc = emu.read_u32(cnt_va);
-        assert_eq!(bc, count, "case {case}: ec count");
+        // The port keeps the seven planes a caller's list holds. Only a length that is not finite
+        // stores more (`systems/collision/sweep.md#contact-list-bound`).
+        let kept = if dist.is_finite() { bc } else { bc.min(7) };
+        assert_eq!(kept, count, "case {case}: ec count");
         assert_eq!(
             [rv3(&emu, 0xc4e5a0), rv3(&emu, 0xc4e5ac)].map(|v| v.map(f32::to_bits)),
             [world.cache_box.min, world.cache_box.max].map(|v| v.map(f32::to_bits)),

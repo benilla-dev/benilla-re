@@ -381,8 +381,10 @@ pub fn closest_tri_edge(basis: &[[f32; 3]; 3], point: &[f32; 3], n: &[f32; 3]) -
     let mut best = f32::from_bits(0x7f7f_ffff);
     let mut acc = [0f32; 3];
     for i in 0..3 {
-        let e: [f64; 3] = core::array::from_fn(|k| f(basis[i][k]) - f(basis[ROT[i]][k]));
-        let len = (e[0] * e[0] + e[1] * e[1] + e[2] * e[2]).sqrt();
+        let mut e: [f64; 3] = core::array::from_fn(|k| f(basis[i][k]) - f(basis[ROT[i]][k]));
+        // Only y is stored, and so rounded (`0x634e01`); the length sums from z.
+        e[1] = f(e[1] as f32);
+        let len = (e[2] * e[2] + e[1] * e[1] + e[0] * e[0]).sqrt();
         if len.abs() < LEN_GUARD {
             continue;
         }
@@ -392,15 +394,14 @@ pub fn closest_tri_edge(basis: &[[f32; 3]; 3], point: &[f32; 3], n: &[f32; 3]) -
         let metric = if (dot1 - 1.0).abs() < PAR_GUARD {
             ray_point_dist_sq(&basis[i], point, n)
         } else {
+            // The cross product stays on the x87 stack, unrounded (`0x634e8e`).
             let c = [
-                (f(eh[1]) * f(n[2]) - f(eh[2]) * f(n[1])) as f32,
-                (f(eh[2]) * f(n[0]) - f(eh[0]) * f(n[2])) as f32,
-                (f(eh[0]) * f(n[1]) - f(eh[1]) * f(n[0])) as f32,
+                f(eh[1]) * f(n[2]) - f(eh[2]) * f(n[1]),
+                f(eh[2]) * f(n[0]) - f(eh[0]) * f(n[2]),
+                f(eh[0]) * f(n[1]) - f(eh[1]) * f(n[0]),
             ];
-            let s = -((f(c[2]) * f(point[2]) + f(c[1]) * f(point[1])) + f(c[0]) * f(point[0]));
-            let v = s
-                + ((f(c[2]) * f(basis[i][2]) + f(c[1]) * f(basis[i][1]))
-                    + f(c[0]) * f(basis[i][0]));
+            let s = -((c[2] * f(point[2]) + c[1] * f(point[1])) + c[0] * f(point[0]));
+            let v = s + ((c[2] * f(basis[i][2]) + c[1] * f(basis[i][1])) + c[0] * f(basis[i][0]));
             v * v
         };
 
@@ -464,15 +465,15 @@ pub fn slide_normal_select(
             let corner = three_plane_point(&hit_plane, &feature[0], &feature[1]);
             let a2 = closest_tri_edge(hit_basis, &corner, &c);
             let m0 = [
-                (f(a2[1]) * f(c[2]) - f(a2[2]) * f(c[1])) as f32,
-                (f(a2[2]) * f(c[0]) - f(a2[0]) * f(c[2])) as f32,
-                (f(a2[0]) * f(c[1]) - f(a2[1]) * f(c[0])) as f32,
+                (f(a2[2]) * f(c[1]) - f(a2[1]) * f(c[2])) as f32,
+                (f(a2[0]) * f(c[2]) - f(a2[2]) * f(c[0])) as f32,
+                (f(a2[1]) * f(c[0]) - f(a2[0]) * f(c[1])) as f32,
             ];
             let ml = ((f(m0[0]) * f(m0[0]) + f(m0[1]) * f(m0[1])) + f(m0[2]) * f(m0[2])).sqrt();
-            if ml > LEN_GUARD {
+            if !(ml < LEN_GUARD) {
                 let mi = 1.0 / ml;
                 let m: [f32; 3] = core::array::from_fn(|k| (f(m0[k]) * mi) as f32);
-                let d = (f(m[2]) * f(e0[2]) + f(m[1]) * f(e0[1])) + f(m[0]) * f(e0[0]);
+                let d = (f(m[0]) * f(e0[0]) + f(m[2]) * f(e0[2])) + f(m[1]) * f(e0[1]);
                 if d > 0.0 {
                     [-m[0], -m[1], -m[2]]
                 } else {

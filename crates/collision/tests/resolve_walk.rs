@@ -224,7 +224,7 @@ fn ground_slide_difftest() {
         let unit2_va = emu.alloc(0x20);
         emu.write_u32(this_va + 0x15c, unit2_va as u32);
         let mut s = 0x6e0d_0001u32 ^ pred as u32;
-        for case in 0..200u32 {
+        for case in 0..800u32 {
             let pos = [fz(&mut s), fz(&mut s), fz(&mut s)];
             let offset = [fz(&mut s) * 0.5, fz(&mut s) * 0.5, fz(&mut s) * 0.5];
             let idx = (next(&mut s) % 4) as u64;
@@ -286,6 +286,20 @@ fn ground_slide_difftest() {
                 d: fz(&mut s),
             };
             let ftype = [0u32, 2, 3, 4][(case % 4) as usize];
+            // From case 200, a direction along the first plane, with the wall normal its negative:
+            // the terms of u·w all but cancel, so the order they are summed in shows.
+            let (dir, ftype) = if case < 200 {
+                (dir, ftype)
+            } else {
+                let (a, b) = (f0.n, dir);
+                let v = [
+                    a[1] * b[2] - a[2] * b[1],
+                    a[2] * b[0] - a[0] * b[2],
+                    a[0] * b[1] - a[1] * b[0],
+                ];
+                let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(0.01);
+                (v.map(|c| c / l), 0)
+            };
             let radius = fz(&mut s).abs() + 0.3;
             emu.write_u32(this_va + 0xb0, radius.to_bits());
             for (k, c) in dir.iter().enumerate() {
@@ -341,5 +355,5 @@ fn ground_slide_difftest() {
             }
         }
     }
-    eprintln!("ground_slide: 400 rounds bit-exact vs WoW.exe (3 functions)");
+    eprintln!("ground_slide: 1600 rounds bit-exact vs WoW.exe (3 functions)");
 }

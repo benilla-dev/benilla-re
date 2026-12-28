@@ -152,6 +152,10 @@ where
     let mut strip_flag = false;
     let mut last_flag_b: i32 = 0;
     let mut last_ovb = [0.0f32; 2];
+    // The push and the GUID are cleared once (`0x635647`, `0x635656`): a step that touches nothing
+    // leaves the last push, which a NaN time carries into the next one.
+    let mut ova = [0.0f32; 2];
+    let mut ovb = [0.0f32; 2];
 
     let fin_source: FinSource;
     let mut do_landreset = false;
@@ -177,8 +181,6 @@ where
 
         let ss = sweep_fn(&st.pos, &dir, remaining);
 
-        let mut ova = [0.0f32; 2];
-        let mut ovb = [0.0f32; 2];
         let mut fa: i32 = 0;
         let mut fb: i32 = 0;
         let eax = walk_slide_substep(

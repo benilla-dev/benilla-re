@@ -564,7 +564,7 @@ fn query_clear_difftest() {
             fz(&mut s).abs() * 0.6 + 0.5,
             flags,
             fz(&mut s).abs() * 1.5 + 0.05,
-            fz(&mut s) * 1.2,
+            f64::from(fz(&mut s)) * 1.2,
             fz(&mut s).abs() * 0.8 + 0.1,
             [fz(&mut s), fz(&mut s), fz(&mut s)],
             transport,

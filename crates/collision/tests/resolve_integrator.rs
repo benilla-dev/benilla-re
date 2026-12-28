@@ -673,12 +673,56 @@ fn fall_integrator_difftest() {
         checked += 1;
     }
 
-    // A NaN start height makes every step's time NaN, and the loop goes on past the first.
+    // Against a wall and then down to a floor: a step leaves a remainder before the fall stops.
+    for case in 0..40u32 {
+        let mut height = 1.0f32;
+        let (mut init, mut delta, mut hits, _) = wall_case(&mut s, &base, &mut height);
+        // Falling at 8 yd/s from its start, so the drop and the time of the step agree.
+        let dt_ms = 100 + 5 * case as i32;
+        let dt = dt_ms as f32 * 0.001;
+        init.fa0 = 8.0;
+        init.f7c = init.pos[2];
+        delta[2] = -(8.0 + 9.65 * dt) * dt;
+        let floor = init.pos[2] + delta[2] * (0.3 + 0.2 * fz(&mut s).abs());
+        hits.push(HitRecord {
+            normal: [0.0, 0.0, 1.0],
+            d: -floor,
+            basis: [
+                [init.pos[0] + 18.0, init.pos[1], floor],
+                [init.pos[0] - 12.0, init.pos[1] + 18.0, floor],
+                [init.pos[0] - 12.0, init.pos[1] - 18.0, floor],
+            ],
+        });
+        let rows = [[5.0, -5.0], [6.0, -6.0], [0.0, 0.0]];
+        let r = run_integrator(
+            &mut emu,
+            &v,
+            &init,
+            height,
+            0,
+            dt_ms,
+            delta,
+            1,
+            // A nonzero answer returns ahead of the closing `UpdateAnchors(0)`.
+            case % 2,
+            &hits,
+            &rows,
+            &format!("P5 wall then floor {case}"),
+        );
+        closes[usize::from(r.seam.stop_falling)] += u32::from(r.seam.update_anchors);
+        *tally.entry("wall_then_floor").or_insert(0) += 1;
+        checked += 1;
+    }
+
+    // From rest a NaN start height makes a step's time NaN, and the loop goes on past it. A start
+    // with speed takes the solver's other branch, whose time is finite.
+    let mut went_on = 0u32;
     for case in 0..40u32 {
         let mut height = 1.0f32;
         let (mut init, delta, hits, rows) = wall_case(&mut s, &base, &mut height);
         init.f7c = f32::NAN;
-        run_integrator(
+        init.fa0 = 0.0;
+        let r = run_integrator(
             &mut emu,
             &v,
             &init,
@@ -692,9 +736,12 @@ fn fall_integrator_difftest() {
             &rows,
             &format!("P4 nan time {case}"),
         );
+        went_on += u32::from(r.seam.update_anchors);
         *tally.entry("nan_time").or_insert(0) += 1;
         checked += 1;
     }
+
+    assert!(went_on > 0, "no NaN step was followed by another");
 
     eprintln!("fall_integrator: {checked} cases bit-exact vs WoW.exe");
     eprintln!("  branch/scenario tally:");
