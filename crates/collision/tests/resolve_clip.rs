@@ -393,13 +393,19 @@ fn slide_normal_difftest() {
     let p_va = emu.alloc(0x20);
     let mut s = 0x511d_e001u32;
     let mut checked = 0u32;
-    for case in 0..300u32 {
+    for case in 0..3000u32 {
         let idx = (next(&mut s) % 4) as u64;
         let basis = [
             [fz(&mut s), fz(&mut s), fz(&mut s)],
             [fz(&mut s), fz(&mut s), fz(&mut s)],
             [fz(&mut s), fz(&mut s), fz(&mut s)],
         ];
+        // From case 300, vertices off the draws' 2^-20 grid, so an edge rounds when stored.
+        let basis = if case < 300 {
+            basis
+        } else {
+            basis.map(|v| v.map(|c| c + fz(&mut s) * 1.0e-3))
+        };
         let mut hn = {
             let v = [fz(&mut s), fz(&mut s), fz(&mut s) + 0.5];
             let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
@@ -423,6 +429,35 @@ fn slide_normal_difftest() {
             let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
             [v[0] / l, v[1] / l, v[2] / l]
         };
+        // Every other one of those, a crease in the mirror plane of two edges: their distances tie
+        // but for rounding, which then picks the edge.
+        let (basis, point, n) = if case < 300 || case % 2 == 0 {
+            (basis, point, n)
+        } else {
+            let half: [f32; 3] = core::array::from_fn(|k| (basis[1][k] - basis[2][k]) * 0.5);
+            let mid: [f32; 3] = core::array::from_fn(|k| (basis[1][k] + basis[2][k]) * 0.5);
+            let l2 = half[0] * half[0] + half[1] * half[1] + half[2] * half[2];
+            // Drops the part along the base, which leaves a vector in the mirror plane.
+            let flat = |v: [f32; 3]| -> [f32; 3] {
+                let t = (v[0] * half[0] + v[1] * half[1] + v[2] * half[2]) / l2;
+                core::array::from_fn(|k| v[k] - half[k] * t)
+            };
+            let from_mid = |v: [f32; 3]| -> [f32; 3] {
+                let d = flat(core::array::from_fn(|k| v[k] - mid[k]));
+                core::array::from_fn(|k| mid[k] + d[k])
+            };
+            let v = flat(n);
+            let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            let apex = from_mid(basis[0]);
+            (
+                [apex, basis[1], basis[2]],
+                from_mid(point),
+                v.map(|c| c / l),
+            )
+        };
+        for (r, v) in basis.iter().enumerate() {
+            wv3(&mut emu, hits + idx * 0x34 + 0x10 + (r as u64) * 0xc, v);
+        }
         wv3(&mut emu, p_va, &point);
         wv3(&mut emu, p_va + 0xc, &n);
         emu.call(
@@ -1368,16 +1403,21 @@ fn step_up_difftest() {
     eprintln!("step_up: {checked} rounds bit-exact vs WoW.exe");
 }
 
-/// `0x632ba0`.
+/// `0x632ba0`: at each length threshold, against walls just past the length, and with a falling
+/// hoverer's drop, a passed start, a swimmer on the liquid list and a world query that fails. The
+/// cached box shows which position and height a gather read, and whether it ran.
 #[test]
 fn earliest_contact_difftest() {
-    use benilla_re_collision::resolve_clip::{earliest_contact, HitRecord, TraceWorld};
+    use benilla_re_collision::resolve_clip::{
+        earliest_contact, step_up_probe, HitRecord, TraceWorld,
+    };
     use benilla_re_collision::resolve_state::MaskSelectInput;
     use benilla_re_collision::resolve_toolkit::Aabb;
     let Some(wow) = Wow::load() else { return };
     let mut emu = Emu::new(&wow);
     emu.stub(0x5fa550, 1, 0);
-    emu.stub(0x6721b0, 1, 2);
+    let query_va = emu.alloc(8);
+    emu.stub_fn(0x6721b0, 2, move |io| io.read_u32(query_va));
     let this_va = emu.alloc(0x200);
     let unit_va = emu.alloc(0x1000);
     let desc_va = emu.alloc(0x20);
@@ -1391,6 +1431,7 @@ fn earliest_contact_difftest() {
     let cnt_va = emu.alloc(8);
     let outt_va = emu.alloc(8);
     let ftabsrc_va = emu.alloc(0x80);
+    let start_va = emu.alloc(0x10);
     emu.write_u32(this_va + 0x15c, unit_va as u32);
     emu.write_u32(unit_va + 8, desc_va as u32);
     emu.write_u32(unit_va + 0xe68, ptr2_va as u32);
@@ -1419,11 +1460,31 @@ fn earliest_contact_difftest() {
     let mut s = 0xea51_e001u32;
     let mut checked = 0u32;
     let mut under_floor = 0u32;
+    // Hover drops that a floor cuts short, and world queries that fail.
+    let mut cut_drops = 0u32;
+    let mut failed = 0u32;
     for case in 0..200u32 + LENS.len() as u32 + WALLS {
         let pos = [fz(&mut s), fz(&mut s), fz(&mut s)];
         let radius = fz(&mut s).abs() + 0.3;
         let height = fz(&mut s).abs() + 0.6;
-        let flags = next(&mut s) & 0xf_0000;
+        // Nine cases of each kind in turn, so every kind meets every length. 1 and 2 hover in a
+        // fall, 4 and 5 swim on the liquid list with those flags set too, 2 to 4 pass a start.
+        let kind = if case < 200 { case / 9 % 6 } else { 0 };
+        let hover = kind == 1 || kind == 2;
+        let liquid = kind == 4 || kind == 5;
+        let start = (2..=4).contains(&kind).then(|| {
+            let at: [f32; 3] = core::array::from_fn(|k| pos[k] + fz(&mut s) * 0.1);
+            at
+        });
+        let trace_ok = case >= 200 || case % 7 != 6;
+        let flags = next(&mut s) & 0xf_0000
+            | match kind {
+                1 | 2 => 0x4000_2000,
+                4 | 5 => 0x4020_2000,
+                // Either bit alone drops nothing.
+                3 => 0x2000 << (case % 2 * 17),
+                _ => 0,
+            };
         let dir = {
             let v = [fz(&mut s), fz(&mut s), fz(&mut s) - 0.2];
             let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(0.01);
@@ -1529,6 +1590,25 @@ fn earliest_contact_difftest() {
         } else {
             (n_hits, hits)
         };
+        let (n_hits, hits) = if hover {
+            // A floor from the start down to 1.3 under it, past the longest drop.
+            let from = start.unwrap_or(pos);
+            let u = (next(&mut s) >> 8) as f32 / (1 << 24) as f32;
+            let z = from[2] - 1.3 * u;
+            let mut hits = hits;
+            hits.push(HitRecord {
+                normal: [0.0, 0.0, 1.0],
+                d: -z,
+                basis: [
+                    [from[0] + 9.0, from[1], z],
+                    [from[0] - 6.0, from[1] + 9.0, z],
+                    [from[0] - 6.0, from[1] - 9.0, z],
+                ],
+            });
+            (n_hits + 1, hits)
+        } else {
+            (n_hits, hits)
+        };
         for (k, c) in pos.iter().enumerate() {
             emu.write_u32(this_va + 0x10 + (k as u64) * 4, c.to_bits());
         }
@@ -1557,7 +1637,10 @@ fn earliest_contact_difftest() {
             emu.write_u32(0xc4e5ac + (k as u64) * 4, cache.max[k].to_bits());
         }
         emu.write_u32(0xc4e530, 0);
-        emu.write_u32(0xc4e568, 0);
+        emu.write_u32(0xc4e568, if liquid { n_hits as u32 } else { 0 });
+        emu.write_u32(0xc4e56c, recs_va as u32);
+        emu.write_u32(query_va, u32::from(trace_ok));
+        wv3(&mut emu, start_va, &start.unwrap_or_default());
         wv3(&mut emu, dir_va, &dir);
         emu.write_u32(outt_va, 0x7fc0_0001);
         emu.write_u32(contact_va, 0xfeed_face);
@@ -1571,21 +1654,34 @@ fn earliest_contact_difftest() {
             this_va as u32,
             0,
             &[
-                block_va as u32,
+                if liquid { 0xc4e564 } else { block_va as u32 },
                 dir_va as u32,
                 dist.to_bits(),
                 contact_va as u32,
                 mani_va as u32,
                 cnt_va as u32,
                 outt_va as u32,
-                0,
+                if start.is_some() { start_va as u32 } else { 0 },
             ],
         );
-        let mut world = TraceWorld {
+        let world_of = || TraceWorld {
             cache_box: cache,
             solid: vec![],
             liquid: vec![],
-            trace_ok: true,
+            trace_ok,
+        };
+        let mut world = world_of();
+        // A swimmer's gather reverses the liquid list before the sweep reads it.
+        let hits = if kind == 5 && trace_ok {
+            hits.iter()
+                .map(|h| HitRecord {
+                    normal: h.normal.map(|c| -c),
+                    d: -h.d,
+                    ..*h
+                })
+                .collect()
+        } else {
+            hits
         };
         let inp = MaskSelectInput {
             flags,
@@ -1603,10 +1699,11 @@ fn earliest_contact_difftest() {
             radius,
             height,
             flags,
-            false,
+            liquid,
             &dir,
             dist,
             &inp,
+            start.as_ref(),
             &hits,
             &mut world,
             &ftab,
@@ -1621,17 +1718,42 @@ fn earliest_contact_difftest() {
             bidx, rec_idx,
             "case {case}: ec rec_idx binary={bidx:#x} ours={rec_idx:#x}"
         );
-        if ours {
-            let bt = emu.read_f32(outt_va);
-            assert_eq!(
-                bt.to_bits(),
-                out_t.to_bits(),
-                "case {case}: ec t binary={:#010x} ours={:#010x}",
-                bt.to_bits(),
-                out_t.to_bits()
+        let bt = emu.read_f32(outt_va);
+        assert_eq!(
+            bt.to_bits(),
+            out_t.to_bits(),
+            "case {case}: ec t binary={:#010x} ours={:#010x}",
+            bt.to_bits(),
+            out_t.to_bits()
+        );
+        let bc = emu.read_u32(cnt_va);
+        // The port keeps the seven planes a caller's list holds. Only a length that is not finite
+        // stores more (`systems/collision/sweep.md#contact-list-bound`).
+        let kept = if dist.is_finite() { bc } else { bc.min(7) };
+        assert_eq!(kept, count, "case {case}: ec count");
+        assert_eq!(
+            [rv3(&emu, 0xc4e5a0), rv3(&emu, 0xc4e5ac)].map(|v| v.map(f32::to_bits)),
+            [world.cache_box.min, world.cache_box.max].map(|v| v.map(f32::to_bits)),
+            "case {case}: ec cached box"
+        );
+        failed += u32::from(!ours);
+        if hover && ours {
+            let mut drop = 1.0f32;
+            step_up_probe(
+                &pos,
+                radius,
+                height,
+                flags,
+                &inp,
+                start.as_ref(),
+                &hits,
+                &mut world_of(),
+                &ftab,
+                &mut drop,
             );
-            let bc = emu.read_u32(cnt_va);
-            assert_eq!(bc, count, "case {case}: ec count");
+            cut_drops += u32::from(drop > 0.0 && drop < 1.0);
+        }
+        if ours {
             for (i, pl) in manifold.iter().enumerate().take(count as usize) {
                 let va = mani_va + (i as u64) * 0x10;
                 let b = [rv3(&emu, va), [emu.read_f32(va + 0xc); 3]];
@@ -1646,7 +1768,12 @@ fn earliest_contact_difftest() {
         checked += 1;
     }
     eprintln!(
-        "earliest_contact: {checked} rounds bit-exact vs WoW.exe, {under_floor} under the 1/36 floor"
+        "earliest_contact: {checked} rounds bit-exact vs WoW.exe, {under_floor} under the 1/36 \
+         floor, {cut_drops} hover drops cut short, {failed} failed"
+    );
+    assert!(
+        cut_drops > 0 && failed > 0,
+        "no floor cut a hover drop short, or no world query failed"
     );
 }
 
@@ -1800,6 +1927,7 @@ fn earliest_contact_ties_difftest() {
             &dir,
             len,
             &inp,
+            None,
             hits,
             &mut world,
             &ftab,

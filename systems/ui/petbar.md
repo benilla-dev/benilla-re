@@ -363,9 +363,10 @@ milliseconds (no scaling to seconds). It pushes 0 only when the tick equals the 
 passed pushes 2^32 minus the milliseconds since it passed. `GetPetFoodTypes` (`0x4bea10`) returns, as
 strings, the localized name of each food type whose bit (the type minus 1) is set in the word at
 `+0x1c` of the pet's creature family record, in table order; it returns no value for a pet that fails
-`0x6116e0`. `GetPetIcon` (`0x4beb10`) pushes the string at `+0x44` of that family record, or nil.
+`0x6116e0`. `GetPetIcon` (`0x4beb10`) pushes the string at `+0x44` of that family record, or nil, which
+is also its answer for a pet that fails `0x6116e0` (`0x4beb3d`).
 
-Addresses: `0x4be600`, `0x4be607`, `0x4be614`, `0x4be628`, `0x4be634`, `0x4bea10`, `0x4bea4e`, `0x4bea5d`, `0x4bea86`, `0x4beaad`, `0x4beaba`, `0x4bead2`, `0x4beb10`, `0x4beb66`, `0x6055e0`, `0x4beb90`
+Addresses: `0x4be600`, `0x4be607`, `0x4be614`, `0x4be628`, `0x4be634`, `0x4bea10`, `0x4bea4e`, `0x4bea5d`, `0x4bea86`, `0x4beaad`, `0x4beaba`, `0x4bead2`, `0x4beb10`, `0x4beb3d`, `0x4beb66`, `0x6055e0`, `0x4beb90`
 Confidence: verified
 Proof: one
 Test: none

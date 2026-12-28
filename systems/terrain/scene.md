@@ -152,9 +152,9 @@ into 0 and its 0 into 1 (`0x682f28`, `0x682f7b`). `0x686b80` negates the radius 
 NaN passes). `0x686000` needs world flag 0x20 and a radius of at least 2.4e-7 (`0x8029d4`) and the
 camera forward z in [−0.9, 0.9] (`0x686032`, `0x68604f`); the centre goes through `0xc7b700`
 (`0x686064`); without flags bit 3 a centre nearer than z = 50 is visible (`0x6860a4`). The
-vertical top is y/z plus the transformed radius's first term over z, where (r, r, 0) goes
-through the projection matrix at `0xc7d280` (`0x686086`). The columns run from
-round(64·(x/z − rx/z) − 0.5) + 0xa0 to round(64·(x/z + rx/z) − 0.5) + 0xa1, clamped to 0 to 0x13f (`0x6860e9` to
+projection matrix at `0xc7d280` takes (r, r, 0) to p (`0x686086`), and the vertical top is y/z +
+p.x/z (`0x6860db`). The columns run from round(64·(x/z − p.y/z) − 0.5) + 0xa0 to
+round(64·(x/z + p.y/z) − 0.5) + 0xa1 (`0x6860e6`, `0x686104`), clamped to 0 to 0x13f (`0x6860e9` to
 `0x686124`), and the sphere is hidden when each of them has a horizon value of at least the top (`0x686150`
 `jnp` leaves at the first lower one, `0x686166` returns 2).
 

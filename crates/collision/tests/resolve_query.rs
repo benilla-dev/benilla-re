@@ -117,7 +117,8 @@ fn setup(emu: &mut Emu) -> Vas {
     p.push(0xc3);
     emu.write(0x617430, &p);
 
-    let mut p = vec![0xd9u8, 0x05];
+    // `fld qword [fcell]; ret 4`: the drop reaches the x87 stack at 53 bits.
+    let mut p = vec![0xddu8, 0x05];
     p.extend_from_slice(&(fcell as u32).to_le_bytes());
     p.extend_from_slice(&[0xc2, 0x04, 0x00]);
     emu.write(0x7c6140, &p);
@@ -177,7 +178,7 @@ fn run_case(
     height: f32,
     flags: u32,
     dist: f32,
-    fall_dist: f32,
+    fall_dist: f64,
     coll_height: f32,
     dir_in: [f32; 3],
     transport: Option<Transport>,
@@ -200,7 +201,7 @@ fn run_case(
     emu.write_u32(v.this + 0xb0, radius.to_bits());
     emu.write_u32(v.this + 0xb4, height.to_bits());
     emu.write_u32(v.hcell, coll_height.to_bits());
-    emu.write_u32(v.fcell, fall_dist.to_bits());
+    emu.write(v.fcell, &fall_dist.to_le_bytes());
     for (i, r) in main_recs.iter().enumerate() {
         write_rec(emu, v.main + (i as u64) * 0x34, r);
     }
@@ -336,7 +337,8 @@ fn query_difftest() {
         let dist = fz(&mut s).abs() * 1.5 + 0.05;
         let coll_height = fz(&mut s).abs() * 0.8 + 0.1;
 
-        let fall_dist = fz(&mut s) * 1.2;
+        // Wider than an `f32`, as the exe's drops are.
+        let fall_dist = f64::from(fz(&mut s)) * 1.2;
         let dir_in = [fz(&mut s), fz(&mut s), fz(&mut s)];
 
         let mut flags = 0u32;
@@ -562,7 +564,7 @@ fn query_clear_difftest() {
             fz(&mut s).abs() * 0.6 + 0.5,
             flags,
             fz(&mut s).abs() * 1.5 + 0.05,
-            fz(&mut s) * 1.2,
+            f64::from(fz(&mut s)) * 1.2,
             fz(&mut s).abs() * 0.8 + 0.1,
             [fz(&mut s), fz(&mut s), fz(&mut s)],
             transport,

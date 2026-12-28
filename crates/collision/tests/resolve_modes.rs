@@ -1,7 +1,8 @@
 //! `CMovement::ResolveFall` (`0x635b00`) and `CMovement::ResolveFreeMove` (`0x634640`) run whole
 //! with `QueryWorldTriangles` (`0x6721b0`) stubbed and the triangle lists written by the test, and
 //! with the callees whose effects lie outside the mover stubbed: `IsUnitPlayerDriven` (`0x5fa550`),
-//! `CMovement::SetTransportFromSupport` (`0x6173b0`) and `CMovement::UpdateAnchors` (`0x7c5cd0`),
+//! `CMovement::SetTransportFromSupport` (`0x6173b0`) and `CMovement::UpdateAnchors` (`0x7c5cd0`,
+//! for `0x635b00` down to its store of 0 to `+0x58`),
 //! and for `0x635b00` also `CMovement::SkipTime` (`0x615ae0`), `CMovement::ReportOpcode2ca`
 //! (`0x61a800`), `CMovement::ApplyLatchedDirections` (`0x61ab20`) and
 //! `CMovement::UpdateCurrentSpeed` (`0x7c5c20`). `CMovement::RestartFallAtRest` (`0x633220`) and
@@ -18,7 +19,7 @@ use benilla_re_collision::resolve_modes::{
 };
 use benilla_re_collision::resolve_substep::SweepOut;
 use benilla_re_collision::resolve_toolkit::Plane;
-use benilla_re_difftest::{Emu, RegisterX86, Wow};
+use benilla_re_difftest::{Emu, RegisterX86, StubCall, Wow};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -26,6 +27,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 static TSWEEPS: AtomicU32 = AtomicU32::new(0);
 /// The number of liquid sweeps run, for the tally.
 static LIQUID_SWEEPS: AtomicU32 = AtomicU32::new(0);
+/// The number of free moves that ended through `0x7c5cd0`, for the tally.
+static ANCHORS: AtomicU32 = AtomicU32::new(0);
 
 fn next(s: &mut u32) -> u32 {
     *s = s.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -125,7 +128,8 @@ fn setup(emu: &mut Emu, cache_min: [f32; 3], cache_max: [f32; 3]) -> Vas {
     }
     emu.write_u32(0xc4e544, rows as u32);
 
-    let mut patch = vec![0xd9u8, 0x05];
+    // `fld qword [hcell]; ret 4`: the drop reaches the x87 stack at 53 bits.
+    let mut patch = vec![0xddu8, 0x05];
     patch.extend_from_slice(&(hcell as u32).to_le_bytes());
     patch.extend_from_slice(&[0xc2, 0x04, 0x00]);
     emu.write(0x7c6140, &patch);
@@ -333,8 +337,58 @@ fn fall_stubs(emu: &mut Emu) {
     emu.stub(0x61a800, 0, 1);
     emu.stub(0x6173b0, 1, 2);
     emu.stub(0x61ab20, 1, 0);
-    emu.stub(0x7c5cd0, 0, 1);
+    stub_anchors(emu);
     emu.stub(0x7c5c20, 0, 1);
+}
+
+/// Stubs `CMovement::UpdateAnchors` (`0x7c5cd0`) to its store of 0 to `+0x58` (`0x7c5cfe`).
+fn stub_anchors(emu: &mut Emu) {
+    emu.stub_fn(0x7c5cd0, 1, |io| {
+        let this = io.reg(RegisterX86::ECX);
+        io.write_u32(this + 0x58, 0);
+        0
+    });
+}
+
+/// Compares the calls `0x635b00` made with the ones the reimplementation records. `detach` is the
+/// one `0x6173b0(0, 0)` that `0x633200` makes for a mover on a transport (`0x63320e`).
+fn diff_calls(calls: &[StubCall], detach: bool, seam: &IntegSeam, ctx: &str) {
+    let args = |addr: u64, n: usize| -> Vec<Vec<u32>> {
+        let of = calls.iter().filter(|c| c.addr == addr);
+        of.map(|c| c.args[..n].to_vec()).collect()
+    };
+    let one = |v: Option<i32>| -> Vec<Vec<u32>> { v.iter().map(|&x| vec![x as u32]).collect() };
+    assert_eq!(
+        args(0x615ae0, 1),
+        one(seam.skipped_ms),
+        "{ctx}: SkipTime(0x615ae0)"
+    );
+    assert_eq!(
+        args(0x61a800, 1),
+        one(seam.head_strike_time),
+        "{ctx}: ReportOpcode2ca(0x61a800)"
+    );
+    let detached = detach.then_some([0, 0]);
+    let guid: Vec<Vec<u32>> = detached
+        .iter()
+        .chain(&seam.support_guid)
+        .map(|g| g.to_vec())
+        .collect();
+    assert_eq!(
+        args(0x6173b0, 2),
+        guid,
+        "{ctx}: SetTransportFromSupport(0x6173b0)"
+    );
+    assert_eq!(
+        args(0x7c5c20, 0).len(),
+        usize::from(seam.stop_falling),
+        "{ctx}: StopFalling(0x7c6290)"
+    );
+    assert_eq!(
+        args(0x7c5cd0, 0).len(),
+        usize::from(seam.stop_falling) + usize::from(seam.update_anchors),
+        "{ctx}: UpdateAnchors(0x7c5cd0)"
+    );
 }
 
 /// Runs `0x635b00` and the reimplementation on one case and compares them.
@@ -350,7 +404,7 @@ fn run_fall(
     dt: i32,
     substep: f32,
     dir: [f32; 3],
-    fall_dist: f32,
+    fall_dist: f64,
     hits: &[HitRecord],
     rows: &[[f32; 2]],
     ctx: &str,
@@ -361,7 +415,7 @@ fn run_fall(
     plant_this(emu, v.sweep, init, height, guid);
     emu.write_u32(v.master + 0xc, feas_this_c);
     plant_world(emu, v, hits, rows);
-    emu.write_u32(v.hcell, fall_dist.to_bits());
+    emu.write(v.hcell, &fall_dist.to_le_bytes());
     wv3(emu, v.dirvec, &dir);
     emu.clear_calls();
     let oeax = emu.call(
@@ -372,7 +426,7 @@ fn run_fall(
     );
     let o_out = read_outs(emu, v.master);
     let o_support: [f32; 3] = rv3(emu, v.master + 0x24);
-    let o_stop = emu.calls().iter().any(|c| c.addr == 0x7c5c20);
+    let calls = emu.calls().to_vec();
 
     let mut st = *init;
     let mut support = SUPPORT_SENT;
@@ -401,7 +455,7 @@ fn run_fall(
 
     assert_eq!(oeax, reax, "{ctx}: eax (bin={oeax} ours={reax})");
     diff_state(&o_out, &st, ctx);
-    assert_eq!(o_stop, seam.stop_falling, "{ctx}: StopFalling(0x7c6290)");
+    diff_calls(&calls, guid != 0 && feas_this_c != 0, &seam, ctx);
     for k in 0..3 {
         assert_eq!(
             o_support[k].to_bits(),
@@ -424,7 +478,7 @@ fn fall_collide_case(
     IntegState,
     f32,
     [f32; 3],
-    f32,
+    f64,
     Vec<HitRecord>,
     Vec<[f32; 2]>,
 ) {
@@ -437,11 +491,12 @@ fn fall_collide_case(
     st.f7c = st.pos[2] + fz(s).abs() * 2.0;
     let dir = normalize([fz(s) * 0.25, fz(s) * 0.25, 0.0]);
     let substep = fz(s).abs() + 0.5;
-    let fall_dist = fz(s).abs() + 0.6;
+    // The products with 1.1 are wider than an `f32`, as the exe's drops are.
+    let fall_dist = f64::from(fz(s).abs()) * 1.1 + 0.6;
     let delta = [
         (substep as f64 * dir[0] as f64) as f32,
         (substep as f64 * dir[1] as f64) as f32,
-        -fall_dist,
+        -fall_dist as f32,
     ];
     let center = [
         st.pos[0] + delta[0] * 0.5,
@@ -471,6 +526,7 @@ fn fall_mode_difftest() {
 
     let base = IntegState {
         flags: 0x2000,
+        f58: 321,
         f68: 0.1,
         f6c: -0.2,
         f7c: 0.0,
@@ -522,7 +578,7 @@ fn fall_mode_difftest() {
         let height = 0.9;
         let dir = normalize([fz(&mut s) * 0.3, fz(&mut s) * 0.3, 0.0]);
         let substep = fz(&mut s).abs() + 0.5;
-        let fall_dist = fz(&mut s).abs() + 0.4;
+        let fall_dist = f64::from(fz(&mut s).abs()) * 1.1 + 0.4;
         let dt = 5 + (next(&mut s) % 200) as i32;
         run_fall(
             &mut emu,
@@ -570,6 +626,39 @@ fn fall_mode_difftest() {
         *tally.entry("degenerate").or_insert(0) += 1;
         checked += 1;
     }
+
+    // Drops within 2^-30 of the stall guard's 2^-22, all of which round to it as an `f32`: only the
+    // unrounded factor of the square puts those below it under the guard, which leaves the support
+    // normal unwritten.
+    let guard = f64::from(f32::from_bits(0x3480_0000));
+    let mut stalls = [0u32; 2];
+    for k in -4..=4i32 {
+        for sign in [1.0f64, -1.0] {
+            let fall_dist = sign * guard * (1.0 + f64::from(k) * 2.0f64.powi(-32));
+            assert_eq!((fall_dist as f32).abs(), guard as f32);
+            run_fall(
+                &mut emu,
+                &v,
+                &base,
+                0.9,
+                0,
+                0,
+                0,
+                40,
+                0.0,
+                [1.0, 0.0, 0.0],
+                fall_dist,
+                &[],
+                &[],
+                &format!("guard {k} {sign}"),
+            );
+            let stalled = rv3(&emu, v.master + 0x24) == SUPPORT_SENT;
+            stalls[usize::from(stalled)] += 1;
+            *tally.entry("guard").or_insert(0) += 1;
+            checked += 1;
+        }
+    }
+    assert_eq!(stalls, [10, 8], "the guard's two sides");
 
     {
         let mut init = base;
@@ -720,6 +809,7 @@ fn run_transport(
     plant_world(emu, v, phits, &rows);
     plant_liquid(emu, v, lhits);
 
+    emu.clear_calls();
     let oeax = emu.call(
         0x634640,
         v.master as u32,
@@ -734,6 +824,7 @@ fn run_transport(
         ],
     );
     let o_pos = rv3(emu, v.master + 0x10);
+    let o_anchors = emu.calls().iter().filter(|c| c.addr == 0x7c5cd0).count();
 
     let esp = emu.get_reg(RegisterX86::ESP);
     let o_dir: [f32; 3] = [
@@ -744,6 +835,7 @@ fn run_transport(
 
     let mut pos = pos0;
     let mut dir = dir0;
+    let mut anchors = false;
     let guid_zero = guid == 0;
     let reax = transport_mode_resolve(
         &mut pos,
@@ -757,12 +849,19 @@ fn run_transport(
         budget,
         dist,
         &mut dir,
+        &mut anchors,
         |p, d, len, liquid| {
             transport_sweep(emu, v, p, d, len, liquid, pcount, lcount, phits, lhits)
         },
     );
 
     assert_eq!(oeax, reax, "{ctx}: eax (bin={oeax} ours={reax})");
+    assert_eq!(
+        o_anchors,
+        usize::from(anchors),
+        "{ctx}: UpdateAnchors(0x7c5cd0)"
+    );
+    ANCHORS.fetch_add(u32::from(anchors), Ordering::Relaxed);
     for k in 0..3 {
         assert_eq!(
             o_pos[k].to_bits(),
@@ -1013,6 +1112,10 @@ fn transport_mode_difftest() {
             "  NOTE: no first-sweep sentinel synthesized — liquid-sweep invocation uncovered"
         );
     }
+    assert!(
+        ANCHORS.load(Ordering::Relaxed) > 0,
+        "no free move ended through 0x7c5cd0"
+    );
     assert!(
         tsweeps > checked,
         "no case ran more than its first sweep — the reflect/liquid loop never fired"
